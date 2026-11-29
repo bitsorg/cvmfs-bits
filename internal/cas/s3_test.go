@@ -158,11 +158,12 @@ type fakeS3 struct {
 	objects map[string][]byte
 	acls    map[string]string
 	puts    int
-	copies  int // server-side CopyObject calls (PUT with x-amz-copy-source)
+	copies  int                  // server-side CopyObject calls (PUT with x-amz-copy-source)
+	mtimes  map[string]time.Time // LastModified in a listing, when set
 }
 
 func newFakeS3() *fakeS3 {
-	return &fakeS3{objects: map[string][]byte{}, acls: map[string]string{}}
+	return &fakeS3{objects: map[string][]byte{}, acls: map[string]string{}, mtimes: map[string]time.Time{}}
 }
 
 func (f *fakeS3) handler(bucket string) http.Handler {
@@ -258,7 +259,11 @@ func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>`)
 	for _, k := range page {
-		fmt.Fprintf(&sb, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", k, len(f.objects[k]))
+		mt := ""
+		if t, ok := f.mtimes[k]; ok {
+			mt = "<LastModified>" + t.UTC().Format(time.RFC3339) + "</LastModified>"
+		}
+		fmt.Fprintf(&sb, "<Contents><Key>%s</Key><Size>%d</Size>%s</Contents>", k, len(f.objects[k]), mt)
 	}
 	if truncated {
 		fmt.Fprintf(&sb, "<NextContinuationToken>%s</NextContinuationToken>", keys[end])

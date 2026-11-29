@@ -509,8 +509,13 @@ Once promoted, cvmfs-prepub deletes the job's staging prefix (only one of the
 producers' shape, `staging/<host>/<user>/<job>`, never the repository's own keys);
 a warning in its log says when it could not. No repository of the bucket may have
 its alias under `staging/`. A prefix is also left when a publish fails, or the producer never
-submitted it. Give the bucket a lifecycle rule that expires them, for example
-7 days after they were written:
+submitted it: once a day (at start, then every 24 hours) cvmfs-prepub removes the
+prefixes whose newest object is older than 7 days, or a day past `retry_window`
+when that is longer. A job that waited longer than that before it ran (prepub
+stopped for a week, say) then fails: its objects are gone, and it is staged again.
+The first sweep after an upgrade from a cvmfs-prepub that removed no prefix can take
+hours, one delete per object, in the background. Where the bucket's owner can, a
+lifecycle rule does the same in the store itself, for example:
 
     cat > staging-lifecycle.json <<'JSON'
     {"Rules": [{"ID": "staging", "Status": "Enabled", "Filter": {"Prefix": "staging/"},

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hash builds a syntactically valid 40-character CAS hash: two leading hex
@@ -287,5 +288,46 @@ func TestRemoveStagedDeletesOnlyItsOwnStagingPrefix(t *testing.T) {
 	}
 	if _, err := other.RemoveStaged(context.Background(), "staging/h/u/repo/data", 1); err == nil {
 		t.Error("a prefix inside the repository's own keys must be refused")
+	}
+}
+
+// A prefix no promotion removed (a failed publish, one never submitted) goes once it
+// is older than the sweep's age; a recent one, or one with any recent object, stays.
+//
+// NEGATIVE CONTROL: compare with After instead of Before and the old prefix stays.
+// Verified.
+func TestSweepStagedRemovesOnlyOldPrefixes(t *testing.T) {
+	s, fake := newTestS3(t, "repo")
+	now := time.Now()
+	put := func(key string, age time.Duration) {
+		seed(fake, key, "x")
+		fake.mtimes[key] = now.Add(-age)
+	}
+	put("staging/h/u/old/data/ab/"+strings.Repeat("1", 38), 9*24*time.Hour)
+	put("staging/h/u/old/data/cd/"+strings.Repeat("2", 38), 8*24*time.Hour)
+	put("staging/h/u/mixed/data/ab/"+strings.Repeat("3", 38), 9*24*time.Hour)
+	put("staging/h/u/mixed/data/cd/"+strings.Repeat("4", 38), time.Hour) // still being written
+	put("staging/h/u/new/data/ab/"+strings.Repeat("5", 38), time.Hour)
+	put("staging/stray", 30*24*time.Hour)                                   // not a job's prefix
+	seed(fake, "staging/h/u/undated/data/ab/"+strings.Repeat("6", 38), "x") // no date: kept
+	put(repoKey(hash("ab", "1")), 30*24*time.Hour)
+	put("staging/x/data/ab/"+strings.Repeat("7", 38), 30*24*time.Hour) // a repository "staging/x"
+
+	n, err := s.SweepStaged(context.Background(), now.Add(-7*24*time.Hour), 2)
+	if err != nil || n != 1 {
+		t.Fatalf("SweepStaged = %d, %v; want 1, nil", n, err)
+	}
+	for k := range fake.objects {
+		if strings.HasPrefix(k, "staging/h/u/old/") {
+			t.Errorf("%s is left", k)
+		}
+	}
+	for _, k := range []string{"staging/h/u/mixed/data/ab/" + strings.Repeat("3", 38),
+		"staging/h/u/new/data/ab/" + strings.Repeat("5", 38), "staging/stray",
+		"staging/h/u/undated/data/ab/" + strings.Repeat("6", 38), repoKey(hash("ab", "1")),
+		"staging/x/data/ab/" + strings.Repeat("7", 38)} {
+		if _, ok := get(fake, k); !ok {
+			t.Errorf("%s was removed", k)
+		}
 	}
 }

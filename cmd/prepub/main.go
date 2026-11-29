@@ -767,6 +767,10 @@ func runPublisher(
 		publishPaths[api.StagedPublishPath] = lease.NewStagedBackend(gwClient, ib)
 		obs.Logger.Info("publish path available: " + api.StagedPublishPath +
 			" (producer-prepared objects, promoted and grafted — no payload)")
+		if sw, ok := casBackend.(stagingSweeper); ok {
+			go sweepStaging(context.Background(), sw, stagingMaxAge(retryWindow),
+				stagingSweepEvery, promoteWorkers, obs.Logger)
+		}
 	case gwClient != nil:
 		obs.Logger.Info("publish path not offered: " + api.StagedPublishPath +
 			" (needs cas type s3)")

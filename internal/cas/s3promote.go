@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -333,4 +334,49 @@ func (s *S3) RemoveStaged(ctx context.Context, stagingAlias string, workers int)
 		return removed, fmt.Errorf("remove: %d of %d objects left: %w", len(errs), len(keys), errors.Join(errs...))
 	}
 	return removed, nil
+}
+
+// SweepStaged removes the staging prefixes (staging/<host>/<user>/<job>) whose newest
+// object is older than *before*: those no promotion removed, of a publish that failed
+// or was never submitted. Returns how many prefixes went; one that cannot is said
+// in the error and tried again at the next sweep.
+func (s *S3) SweepStaged(ctx context.Context, before time.Time, workers int) (int, error) {
+	newest := map[string]time.Time{}
+	p := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(StagingRoot),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("sweep: list %s: %w", StagingRoot, err)
+		}
+		for _, o := range page.Contents {
+			segs := strings.SplitN(aws.ToString(o.Key), "/", stagingDepth+1)
+			if len(segs) <= stagingDepth || segs[1] == "data" || segs[2] == "data" || segs[3] == "data" {
+				continue // not inside a job's prefix (or another repository's data/ under staging/)
+			}
+			prefix := strings.Join(segs[:stagingDepth], "/")
+			mt := time.Now() // no date: as if just written, never swept
+			if o.LastModified != nil {
+				mt = *o.LastModified
+			}
+			if mt.After(newest[prefix]) {
+				newest[prefix] = mt
+			}
+		}
+	}
+	var errs []error
+	removed := 0
+	for prefix, mt := range newest {
+		if !mt.Before(before) {
+			continue
+		}
+		if _, err := s.RemoveStaged(ctx, prefix, workers); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(errs...)
 }
