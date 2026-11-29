@@ -90,6 +90,8 @@ type fakeCAS struct {
 	adds      []string        // what a successful promotion lands in the store
 	present   map[string]bool // the store
 	existsErr error
+	removed   []string // staging prefixes removed, in order
+	removeErr error
 }
 
 func newFakeCAS(adds ...string) *fakeCAS {
@@ -110,6 +112,12 @@ func (f *fakeCAS) PromoteFrom(_ context.Context, alias string, workers int) (cas
 		f.present[h] = true
 	}
 	return f.result, nil
+}
+func (f *fakeCAS) RemoveStaged(_ context.Context, alias string, _ int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, alias)
+	return len(f.adds), f.removeErr
 }
 func (f *fakeCAS) count() int {
 	f.mu.Lock()
@@ -190,13 +198,18 @@ func TestRun_StagedPublishPromotesThenGrafts(t *testing.T) {
 	orch.Lease = &noopBackend{}
 	orch.PublishPaths = map[string]lease.Backend{StagedPublishPath: cb, "ingest": cb}
 
-	j := stagedJob(t, orch, "staging/host7/job-1")
+	j := stagedJob(t, orch, "staging/host7/u/job-1")
 	if err := runStaged(t, orch, j); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
-	if got := fc.calls; len(got) != 1 || got[0] != "staging/host7/job-1" {
+	if got := fc.calls; len(got) != 1 || got[0] != "staging/host7/u/job-1" {
 		t.Fatalf("PromoteFrom calls = %v, want one for the job's prefix", got)
+	}
+	// Promoted: its staging copy goes. NEGATIVE CONTROL: drop the RemoveStaged
+	// block and this fails. Verified.
+	if got := fc.removed; len(got) != 1 || got[0] != "staging/host7/u/job-1" {
+		t.Errorf("RemoveStaged calls = %v, want one for the job's prefix", got)
 	}
 
 	req := cb.only(t)
@@ -318,6 +331,23 @@ func TestRun_StagedPublishSucceedsWhenAlreadyPromoted(t *testing.T) {
 	}
 }
 
+// A staging prefix that cannot be removed is left to the bucket's lifecycle
+// rule: the publish itself is done.
+func TestRun_StagedPublishSucceedsWhenTheStagingCopyStays(t *testing.T) {
+	_, _, orch := newTestServer(t)
+	fc := newFakeCAS(stagedCatalog)
+	fc.removeErr = errors.New("AccessDenied")
+	cb := &capturingBackend{}
+	orch.CAS = fc
+	orch.Lease = &noopBackend{}
+	orch.PublishPaths = map[string]lease.Backend{StagedPublishPath: cb, "ingest": cb}
+
+	if err := runStaged(t, orch, stagedJob(t, orch, "staging/host7/job-1")); err != nil {
+		t.Fatalf("a staging copy left behind must not fail the publish: %v", err)
+	}
+	cb.only(t)
+}
+
 // A promotion error must fail the job rather than graft against a partly
 // populated CAS.
 func TestRun_StagedPublishFailsWhenPromotionFails(t *testing.T) {
@@ -340,6 +370,9 @@ func TestRun_StagedPublishFailsWhenPromotionFails(t *testing.T) {
 	defer cb.mu.Unlock()
 	if len(cb.committed) != 0 {
 		t.Error("no commit may be issued after a failed promotion")
+	}
+	if len(fc.removed) != 0 {
+		t.Error("a staging prefix not promoted must not be removed")
 	}
 }
 

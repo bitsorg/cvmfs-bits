@@ -246,3 +246,46 @@ func TestPromoteFromHandlesTruncatedListing(t *testing.T) {
 		t.Errorf("copied=%d, want %d — the paginator dropped pages", res.Copied, n)
 	}
 }
+
+// The staging copy goes once promoted; nothing outside staging/ ever does.
+//
+// NEGATIVE CONTROL: drop the StagingRoot check and the "stage" and "staging"
+// refusals below fail. Verified.
+func TestRemoveStagedDeletesOnlyItsOwnStagingPrefix(t *testing.T) {
+	s, fake := newTestS3(t, "repo")
+	for i, lead := range []string{"ab", "cd", "ef", "01", "23", "45"} { // more than a page
+		seed(fake, "staging/h/u/job-1/data/"+lead+"/"+strings.Repeat(fmt.Sprint(i), 38), "x")
+	}
+	seed(fake, "staging/h/u/job-1/junk", "y")
+	seed(fake, "staging/h/u/job-10/data/ab/"+strings.Repeat("9", 38), "other job")
+	seed(fake, repoKey(hash("ab", "1")), "repository")
+
+	n, err := s.RemoveStaged(context.Background(), "staging/h/u/job-1", 3)
+	if err != nil || n != 7 {
+		t.Fatalf("RemoveStaged = %d, %v; want 7, nil", n, err)
+	}
+	for k := range fake.objects {
+		if strings.HasPrefix(k, "staging/h/u/job-1/") {
+			t.Errorf("%s is left", k)
+		}
+	}
+	if _, ok := get(fake, "staging/h/u/job-10/data/ab/"+strings.Repeat("9", 38)); !ok {
+		t.Error("another job's prefix that starts the same was removed")
+	}
+	if _, ok := get(fake, repoKey(hash("ab", "1"))); !ok {
+		t.Error("a repository object was removed")
+	}
+	for _, bad := range []string{"repo", "stage", "staging", "staging/../repo", "", "staging/h/u",
+		"stage/h/u/job-1"} {
+		if _, err := s.RemoveStaged(context.Background(), bad, 1); err == nil {
+			t.Errorf("RemoveStaged(%q) must refuse", bad)
+		}
+	}
+	other, _ := newTestS3(t, "staging/h/u/repo") // a repository under staging/
+	if _, err := other.RemoveStaged(context.Background(), "staging/h/u/repo", 1); err == nil {
+		t.Error("the repository's own keys must be refused")
+	}
+	if _, err := other.RemoveStaged(context.Background(), "staging/h/u/repo/data", 1); err == nil {
+		t.Error("a prefix inside the repository's own keys must be refused")
+	}
+}

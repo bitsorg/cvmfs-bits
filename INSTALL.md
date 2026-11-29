@@ -505,6 +505,24 @@ tar. Producer-side requirements for bits-console are listed in the CI template
 ([section 8](#8-bits-console-integration)). `promote_workers` (default 16) sets
 the copy concurrency ([section 10.8](#108-tuning)).
 
+Once promoted, cvmfs-prepub deletes the job's staging prefix (only one of the
+producers' shape, `staging/<host>/<user>/<job>`, never the repository's own keys);
+a warning in its log says when it could not. No repository of the bucket may have
+its alias under `staging/`. A prefix is also left when a publish fails, or the producer never
+submitted it. Give the bucket a lifecycle rule that expires them, for example
+7 days after they were written:
+
+    cat > staging-lifecycle.json <<'JSON'
+    {"Rules": [{"ID": "staging", "Status": "Enabled", "Filter": {"Prefix": "staging/"},
+                "Expiration": {"Days": 7}}]}
+    JSON
+    aws --endpoint-url https://s3.cern.ch s3api put-bucket-lifecycle-configuration \
+        --bucket <bucket> --lifecycle-configuration file://staging-lifecycle.json
+
+This replaces the bucket's lifecycle configuration: merge with any rules it
+already has (`get-bucket-lifecycle-configuration`). It needs the bucket owner's
+keys; Ceph RGW applies such rules once a day.
+
 ### 4.5 Coarse publish and the finalize
 
 Coarse publishing is the default on the `prepub` path: a job that carries

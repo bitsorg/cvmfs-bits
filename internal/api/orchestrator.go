@@ -76,6 +76,11 @@ type promoter interface {
 	PromoteFrom(ctx context.Context, stagingAlias string, workers int) (cas.PromoteResult, error)
 }
 
+// stagedRemover is a CAS that deletes a promoted staging prefix (the S3 one).
+type stagedRemover interface {
+	RemoveStaged(ctx context.Context, stagingAlias string, workers int) (int, error)
+}
+
 // CanPromote reports whether b can serve the staged publish path (only the S3
 // CAS can promote a staging prefix).
 func CanPromote(b cas.Backend) bool {
@@ -1888,6 +1893,18 @@ func (o *Orchestrator) Run(ctx context.Context, j *job.Job, onStagingComplete fu
 					"staged publish: catalog %s is not in the store after promoting %q "+
 						"(copied %d, skipped %d, rejected %d) — nothing to graft",
 					j.CatalogHash, j.StagingPrefix, res.Copied, res.Skipped, res.Rejected))
+			}
+			// Promoted: the staging copy is no longer needed (a retry finds the
+			// catalog in the CAS). One left on a failure: the bucket's lifecycle rule.
+			if r, ok := o.CAS.(stagedRemover); ok {
+				n, rmErr := r.RemoveStaged(ctx, j.StagingPrefix, o.PromoteWorkers)
+				if rmErr != nil {
+					logger.Warn("staged publish: the staging prefix is left",
+						"prefix", j.StagingPrefix, "removed", n, "error", rmErr)
+				} else {
+					logger.Info("staged publish: removed the staging prefix",
+						"prefix", j.StagingPrefix, "objects", n)
+				}
 			}
 		}
 

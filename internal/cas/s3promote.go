@@ -244,3 +244,93 @@ func (s *S3) promoteOne(ctx context.Context, srcKey, dstKey string) (bool, error
 	}
 	return true, nil
 }
+
+// StagingRoot is where producers stage (bits cvmfs-stage: staging/<host>/<user>/<job>).
+// RemoveStaged removes nothing outside it, nor a prefix shorter than that shape (one
+// that holds other jobs'), whatever prefix a job names.
+const StagingRoot = "staging/"
+
+// stagingDepth is the segments of staging/<host>/<user>/<job>.
+const stagingDepth = 4
+
+// RemoveStaged deletes every object under stagingAlias once a promotion has put them
+// in this CAS: otherwise each staged publish leaves a second copy of what it
+// published. A retry needs none of them (the catalog is then found in the CAS).
+// One DeleteObject per key, as RGW without checksummed multi-object deletes takes.
+func (s *S3) RemoveStaged(ctx context.Context, stagingAlias string, workers int) (int, error) {
+	prefix := stagingAlias + "/"
+	if n := len(strings.Split(stagingAlias, "/")); n < stagingDepth {
+		return 0, fmt.Errorf("remove: %q is shorter than staging/<host>/<user>/<job>", stagingAlias)
+	}
+	for _, seg := range strings.Split(stagingAlias, "/") {
+		if seg == "" || seg == "." || seg == ".." { // a normalising proxy would move it
+			return 0, fmt.Errorf("remove: %q: an empty, . or .. segment", stagingAlias)
+		}
+	}
+	if !strings.HasPrefix(prefix, StagingRoot) || prefix == StagingRoot ||
+		strings.HasPrefix(s.alias+"/", prefix) || strings.HasPrefix(prefix, s.alias+"/") {
+		return 0, fmt.Errorf("remove: %q is not a staging prefix of its own under %s",
+			stagingAlias, StagingRoot)
+	}
+	if workers < 1 {
+		workers = DefaultPromoteWorkers
+	}
+	if workers > MaxPromoteWorkers {
+		workers = MaxPromoteWorkers
+	}
+	var keys []string
+	p := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(prefix),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("remove: list %s: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			if o.Key != nil && strings.HasPrefix(*o.Key, prefix) {
+				keys = append(keys, *o.Key)
+			}
+		}
+	}
+	var (
+		mu      sync.Mutex
+		errs    []error
+		removed int
+		wg      sync.WaitGroup
+	)
+	work := make(chan string)
+	for i := 0; i < workers && i < len(keys); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for k := range work {
+				_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+					Bucket: aws.String(s.bucket), Key: aws.String(k)})
+				mu.Lock()
+				if err != nil && !isNotFound(err) {
+					errs = append(errs, fmt.Errorf("%s: %w", k, err))
+				} else {
+					removed++
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, k := range keys {
+		select {
+		case work <- k:
+		case <-ctx.Done():
+			close(work)
+			wg.Wait()
+			return removed, ctx.Err()
+		}
+	}
+	close(work)
+	wg.Wait()
+	if len(errs) > 0 {
+		return removed, fmt.Errorf("remove: %d of %d objects left: %w", len(errs), len(keys), errors.Join(errs...))
+	}
+	return removed, nil
+}
