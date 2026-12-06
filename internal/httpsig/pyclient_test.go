@@ -26,13 +26,26 @@ import (
 	"time"
 )
 
-// bitsHelpersDir locates the bits repository's package directory, or skips.
+// hasPySigner reports whether repo is a bits checkout with the Python signer:
+// src/bits/trust/httpsig.py, or bits_helpers/httpsig.py in an older bits.
+func hasPySigner(repo string) bool {
+	for _, rel := range []string{
+		filepath.Join("src", "bits", "trust", "httpsig.py"),
+		filepath.Join("bits_helpers", "httpsig.py"),
+	} {
+		if _, err := os.Stat(filepath.Join(repo, rel)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// bitsHelpersDir locates the bits repository, or skips.
 func bitsHelpersDir(t *testing.T) string {
 	t.Helper()
 	if p := os.Getenv("BITS_REPO"); p != "" {
-		d := filepath.Join(p, "bits_helpers")
-		if _, err := os.Stat(filepath.Join(d, "httpsig.py")); err != nil {
-			t.Fatalf("BITS_REPO=%s: %v", p, err)
+		if !hasPySigner(p) {
+			t.Fatalf("BITS_REPO=%s: no httpsig.py in src/bits/trust or bits_helpers", p)
 		}
 		return p
 	}
@@ -40,15 +53,15 @@ func bitsHelpersDir(t *testing.T) string {
 		filepath.Join("..", "..", "..", "bits"),
 		filepath.Join("..", "..", "..", "..", "bits"),
 	} {
-		if _, err := os.Stat(filepath.Join(c, "bits_helpers", "httpsig.py")); err == nil {
+		if hasPySigner(c) {
 			return c
 		}
 	}
-	t.Skip("bits/bits_helpers/httpsig.py not found; set BITS_REPO to run this interop test")
+	t.Skip("bits' httpsig.py not found; set BITS_REPO to run this interop test")
 	return ""
 }
 
-// signWithBitsHelpers calls bits_helpers.httpsig.sign and returns the header.
+// signWithBitsHelpers calls bits' httpsig.sign and returns the header.
 func signWithBitsHelpers(t *testing.T, secret, method, uri string, fields map[string]string, bodyHash string) string {
 	t.Helper()
 	repo := bitsHelpersDir(t)
@@ -60,8 +73,13 @@ func signWithBitsHelpers(t *testing.T, secret, method, uri string, fields map[st
 	// newline survives intact — which is one of the cases under test.
 	args := []string{"-c", `
 import sys, json
-sys.path.insert(0, sys.argv[1])
-from bits_helpers import httpsig
+sys.path[:0] = [sys.argv[1] + "/src", sys.argv[1]]
+try:
+    from bits.trust import httpsig
+except ModuleNotFoundError as e:
+    if e.name not in ("bits", "bits.trust"):
+        raise
+    from bits_helpers import httpsig  # a bits older than the src/ layout
 fields = json.loads(sys.argv[5])
 sys.stdout.write(httpsig.sign(sys.argv[2], sys.argv[3], sys.argv[4], fields, sys.argv[6]))
 `, repo, secret, method, uri}
@@ -175,8 +193,13 @@ func TestBitsHelpers_ConstantsMatch(t *testing.T) {
 	}
 	cmd := exec.Command("python3", "-c", `
 import sys
-sys.path.insert(0, sys.argv[1])
-from bits_helpers import httpsig
+sys.path[:0] = [sys.argv[1] + "/src", sys.argv[1]]
+try:
+    from bits.trust import httpsig
+except ModuleNotFoundError as e:
+    if e.name not in ("bits", "bits.trust"):
+        raise
+    from bits_helpers import httpsig  # a bits older than the src/ layout
 print(httpsig.HEADER_NAME)
 print(httpsig.SCHEME)
 print(httpsig.CANONICAL_PREFIX)
