@@ -21,7 +21,7 @@ func TestRevokeHandlerAuth(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
 	revoc := NewRevocation()
-	h := adminOnly(credential.NewVerifier(secret), RevokeHandler(revoc, nil, nil, discardObs(), false))
+	h := adminOnly(credential.NewVerifier(secret), "publisher", RevokeHandler(revoc, nil, nil, "publisher", discardObs(), false))
 
 	post := func(tok, body string) int {
 		r := httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body))
@@ -56,6 +56,40 @@ func TestRevokeHandlerAuth(t *testing.T) {
 	}
 }
 
+// The administrator is whoever the caller names, not a fixed identity: a token
+// for another node is refused, and the named one may not be revoked.
+func TestRevokeHandlerAdminIsNamed(t *testing.T) {
+	secret := []byte("test-secret-at-least-32-bytes-long!!")
+	m := credential.NewMinter(secret)
+	revoc := NewRevocation()
+	h := adminOnly(credential.NewVerifier(secret), "bits-admin",
+		RevokeHandler(revoc, nil, nil, "bits-admin", discardObs(), false))
+
+	post := func(tok, body string) int {
+		r := httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	adminTok, _, _ := m.Mint("bits-admin", "control", "n1", time.Minute)
+	otherTok, _, _ := m.Mint("publisher", "control", "n2", time.Minute)
+
+	if code := post(otherTok, `{"node":"host-a"}`); code != http.StatusForbidden {
+		t.Errorf("a token for another node => want 403, got %d", code)
+	}
+	if revoc.IsRevoked("host-a") {
+		t.Fatal("a forbidden request must not revoke anything")
+	}
+	if code := post(adminTok, `{"node":"host-a"}`); code != http.StatusOK {
+		t.Errorf("the named administrator => want 200, got %d", code)
+	}
+	if code := post(adminTok, `{"node":"bits-admin"}`); code != http.StatusBadRequest {
+		t.Errorf("revoking the named administrator must be rejected => want 400, got %d", code)
+	}
+}
+
 // TestRevokeCoreSharedDenylist: the API route's handler revokes in the same
 // persisted denylist whichever mount serves it.
 func TestRevokeCoreSharedDenylist(t *testing.T) {
@@ -65,7 +99,7 @@ func TestRevokeCoreSharedDenylist(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	RevokeHandler(revoc, nil, nil, discardObs(), false).ServeHTTP(rec,
+	RevokeHandler(revoc, nil, nil, "publisher", discardObs(), false).ServeHTTP(rec,
 		httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(`{"node":"stratum1-a"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
@@ -87,7 +121,7 @@ func TestRevokeCoreUndoAndValidation(t *testing.T) {
 	}
 	post := func(undo bool, body string) int {
 		rec := httptest.NewRecorder()
-		RevokeHandler(revoc, nil, nil, discardObs(), undo).ServeHTTP(rec,
+		RevokeHandler(revoc, nil, nil, "publisher", discardObs(), undo).ServeHTTP(rec,
 			httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body)))
 		return rec.Code
 	}
@@ -108,5 +142,21 @@ func TestRevokeCoreUndoAndValidation(t *testing.T) {
 	reloaded, err := LoadRevocation(path, nil)
 	if err != nil || reloaded.IsRevoked("stratum1-a") || revoc.IsRevoked("stratum1-a") {
 		t.Errorf("unrevoke not applied and persisted: %v", err)
+	}
+}
+
+// With no administrator named the guard cannot fire, so the handler refuses to
+// serve rather than leaving that identity revocable.
+func TestRevokeHandlerRefusesWithoutAdmin(t *testing.T) {
+	revoc := NewRevocation()
+	h := RevokeHandler(revoc, nil, nil, "", discardObs(), false)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/control/revoke",
+		strings.NewReader(`{"node":"publisher"}`)))
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("want 500, got %d: %s", w.Code, w.Body.String())
+	}
+	if revoc.IsRevoked("publisher") {
+		t.Error("a disabled revoke endpoint must not revoke anything")
 	}
 }

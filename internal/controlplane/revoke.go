@@ -5,6 +5,7 @@ package controlplane
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	mqttbroker "github.com/mochi-mqtt/server/v2"
@@ -26,7 +27,15 @@ type RevokeRequest struct {
 // The TLS control endpoints and the API routes (behind the API auth) share it.
 // It carries no authorization of its own: every caller must gate it.
 func RevokeHandler(revoc *Revocation, hook *AuthHook, srv *mqttbroker.Server,
-	obs *observe.Provider, undo bool) http.Handler {
+	adminNode string, obs *observe.Provider, undo bool) http.Handler {
+	// Without a named administrator the guard below cannot fire, which would
+	// leave that identity revocable by anyone past the caller's own gate.
+	if adminNode == "" {
+		obs.Logger.Error("control plane: no administrator named; refusing to serve revoke")
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "revoke is disabled: no administrator is configured", http.StatusInternalServerError)
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req RevokeRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
@@ -39,8 +48,8 @@ func RevokeHandler(revoc *Revocation, hook *AuthHook, srv *mqttbroker.Server,
 			http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.Node == "publisher" {
-			http.Error(w, "refusing to revoke the publisher", http.StatusBadRequest)
+		if req.Node == adminNode {
+			http.Error(w, fmt.Sprintf("refusing to revoke %q (the control-plane administrator)", adminNode), http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
