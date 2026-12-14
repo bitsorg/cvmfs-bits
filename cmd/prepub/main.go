@@ -895,7 +895,7 @@ func runPublisher(
 			}
 			revoc = rv
 			minter := credential.NewMinter(secret)
-			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), controlplane.PublisherPresenceACL("publisher"), revoc, obs)
+			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL("publisher"), revoc, obs)
 			enrollSrv = credential.NewEnrollServer(&derivedEnrollStore{secret: secret, revoc: revoc},
 				minter, func(m string, a ...any) { obs.Logger.Info(m, a...) })
 			enrollSrv.Scope = "control"

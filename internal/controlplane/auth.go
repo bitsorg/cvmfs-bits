@@ -10,7 +10,6 @@ import (
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/packets"
 
-	"cvmfs.io/prepub/internal/broker"
 	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/pkg/observe"
 )
@@ -72,24 +71,6 @@ func (h *AuthHook) authNode(token string) (string, bool) {
 // each service supplies its own. Called on every publish and subscribe, from
 // many goroutines, so it must be fast, non-blocking and must not panic.
 type ACLRule func(node, topic string, write bool) bool
-
-// PublisherPresenceACL is prepub's rule: publisherNode may do anything; others may
-// SUBSCRIBE freely but may only PUBLISH to their own presence topic — not
-// announce/published, nor another node's presence.
-func PublisherPresenceACL(publisherNode string) ACLRule {
-	return func(node, topic string, write bool) bool {
-		if node != "" && node == publisherNode {
-			return true
-		}
-		if !write {
-			return true
-		}
-		if node == "" || broker.ValidateNodeID(node) != nil {
-			return false
-		}
-		return topic == broker.PresenceTopic(node)
-	}
-}
 
 func (h *AuthHook) OnConnectAuthenticate(cl *mqttbroker.Client, pk packets.Packet) bool {
 	node, ok := h.authNode(string(pk.Connect.Password))

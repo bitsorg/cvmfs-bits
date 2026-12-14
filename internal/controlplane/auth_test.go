@@ -20,10 +20,25 @@ func discardObs() *observe.Provider {
 	return &observe.Provider{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 }
 
+// testACL tells the publisher from any other node, and lets a node write only
+// under its own prefix. Enough to exercise the hook; prepub's real rule lives
+// with prepub.
+func testACL(publisher string) ACLRule {
+	return func(node, topic string, write bool) bool {
+		if node != "" && node == publisher {
+			return true
+		}
+		if !write {
+			return true
+		}
+		return node != "" && topic == "own/"+node
+	}
+}
+
 func TestAuthHook(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
 
 	pubTok, _, _ := m.Mint("publisher", "control", "n1", time.Minute)
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n2", time.Minute)
@@ -48,36 +63,6 @@ func TestAuthHook(t *testing.T) {
 	if _, ok := h.authNode(recvTok); ok {
 		t.Error("revoked node must be rejected even with a valid token")
 	}
-
-	// Authorization
-	rule := PublisherPresenceACL("publisher")
-	if !rule("publisher", "cvmfs/repos/r/announce", true) {
-		t.Error("publisher must be allowed to publish announce")
-	}
-	if rule("stratum1-a", "cvmfs/repos/r/announce", true) {
-		t.Error("receiver must NOT be allowed to publish announce")
-	}
-	if rule("stratum1-a", "cvmfs/repos/r/published", true) {
-		t.Error("receiver must NOT be allowed to publish published")
-	}
-	if rule("stratum1-a", "cvmfs/receivers/stratum1-a/ready", true) {
-		t.Error("receiver must NOT be allowed to publish ready")
-	}
-	if !rule("stratum1-a", "cvmfs/receivers/stratum1-a/presence", true) {
-		t.Error("receiver must be allowed to publish its presence")
-	}
-	if rule("stratum1-a", "cvmfs/receivers/stratum1-b/presence", true) {
-		t.Error("receiver must NOT be allowed to publish another node's presence")
-	}
-	if rule("stratum1-a", "cvmfs/repos/r/presence", true) {
-		t.Error("receiver must NOT publish a non-presence topic containing /presence")
-	}
-	if !rule("stratum1-a", "cvmfs/repos/r/announce", false) {
-		t.Error("receiver must be allowed to subscribe announce")
-	}
-	if rule("", "cvmfs/repos/r/announce", true) {
-		t.Error("a node with no identity must not be allowed to publish")
-	}
 }
 
 // TestAuthHookConnectionIdentity locks in the fix for the announce-ACL
@@ -88,7 +73,7 @@ func TestAuthHook(t *testing.T) {
 func TestAuthHookConnectionIdentity(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
 
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n1", time.Minute)
 	pubTok, _, _ := m.Mint("publisher", "control", "n2", time.Minute)
@@ -110,8 +95,8 @@ func TestAuthHookConnectionIdentity(t *testing.T) {
 	if h.OnACLCheck(recvCl, "cvmfs/repos/r/announce", true) {
 		t.Error("receiver (forged username) must NOT be authorized to publish announce")
 	}
-	if !h.OnACLCheck(recvCl, "cvmfs/receivers/stratum1-a/presence", true) {
-		t.Error("receiver must be authorized to publish its presence")
+	if !h.OnACLCheck(recvCl, "own/stratum1-a", true) {
+		t.Error("receiver must be authorized to publish under its own prefix")
 	}
 
 	// The real publisher authenticates and CAN publish announce — and this still
@@ -128,13 +113,25 @@ func TestAuthHookConnectionIdentity(t *testing.T) {
 	if !h.OnACLCheck(pubCl, "cvmfs/repos/r/announce", true) {
 		t.Error("publisher must remain authorized to publish announce after an unrelated disconnect")
 	}
+
+	// The race itself: the same client id reconnects, then the stale connection's
+	// OnDisconnect fires. Reading the node from a shared map would see nothing.
+	again := &mqttbroker.Client{}
+	again.ID = recvCl.ID
+	if ok := h.OnConnectAuthenticate(again, recvPk); !ok {
+		t.Fatal("the reconnecting receiver must authenticate")
+	}
+	h.OnDisconnect(recvCl, nil, true)
+	if !h.OnACLCheck(again, "own/stratum1-a", true) {
+		t.Error("a reconnected client must keep its rights when the stale session disconnects")
+	}
 }
 
 // A bad token is refused, and refusing it logs — the path that dereferences the
 // observe provider.
 func TestAuthHookRejectsBadToken(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
-	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
 	cl := &mqttbroker.Client{}
 	cl.ID = "recv-bad"
 	var pk packets.Packet
