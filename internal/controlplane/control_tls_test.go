@@ -4,6 +4,7 @@
 package controlplane
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -158,5 +159,61 @@ func TestRevokeHandlerRefusesWithoutAdmin(t *testing.T) {
 	}
 	if revoc.IsRevoked("publisher") {
 		t.Error("a disabled revoke endpoint must not revoke anything")
+	}
+}
+
+// Everything the endpoints dereference is required, so a missing one is a
+// startup error naming the field, not a panic in a handler later.
+func TestControlTLSConfigValidate(t *testing.T) {
+	secret := []byte("test-secret-at-least-32-bytes-long!!")
+	full := func() ControlTLSConfig {
+		return ControlTLSConfig{
+			Addr: ":0", TLSConfig: &tls.Config{}, Enroll: &credential.EnrollServer{},
+			Verifier: credential.NewVerifier(secret), AdminNode: "bits-admin",
+			Revocation: NewRevocation(), Obs: discardObs(),
+		}
+	}
+	if err := full().Validate(); err != nil {
+		t.Fatalf("a complete config must validate: %v", err)
+	}
+	// Hook, Broker and RateLimit stay optional.
+	c := full()
+	c.Hook, c.Broker, c.RateLimit = nil, nil, nil
+	if err := c.Validate(); err != nil {
+		t.Errorf("Hook, Broker and RateLimit must stay optional: %v", err)
+	}
+	for _, tc := range []struct {
+		field  string
+		mutate func(*ControlTLSConfig)
+	}{
+		{"Addr", func(c *ControlTLSConfig) { c.Addr = "" }},
+		{"TLSConfig", func(c *ControlTLSConfig) { c.TLSConfig = nil }},
+		{"Enroll", func(c *ControlTLSConfig) { c.Enroll = nil }},
+		{"Verifier", func(c *ControlTLSConfig) { c.Verifier = nil }},
+		{"AdminNode", func(c *ControlTLSConfig) { c.AdminNode = "" }},
+		{"Revocation", func(c *ControlTLSConfig) { c.Revocation = nil }},
+		{"Obs", func(c *ControlTLSConfig) { c.Obs = nil }},
+	} {
+		c := full()
+		tc.mutate(&c)
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("a config without %s must not validate", tc.field)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("the error for a missing %s must name it: %v", tc.field, err)
+		}
+	}
+}
+
+// StartControlTLS validates before it listens, so a bad config opens nothing.
+func TestStartControlTLSRefusesInvalidConfig(t *testing.T) {
+	stop, err := StartControlTLS(ControlTLSConfig{Addr: ":0"})
+	if err == nil {
+		t.Fatal("an incomplete config must be refused")
+	}
+	if stop != nil {
+		t.Error("nothing must be opened when the config is refused")
 	}
 }

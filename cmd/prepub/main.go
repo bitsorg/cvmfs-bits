@@ -930,8 +930,10 @@ func runPublisher(
 				os.Exit(1)
 			}
 			rl := credential.NewIPRateLimiter(5, 10, 4096, 100, 200)
-			ctClose, cterr := controlplane.StartControlTLS(enrollTLSAddr, brokerTLS, enrollSrv, rl.Middleware,
-				credential.NewVerifier(ctrlSecret), publisherNode, revoc, authHook, brokerSrv, obs)
+			ctClose, cterr := controlplane.StartControlTLS(controlplane.ControlTLSConfig{
+				Addr: enrollTLSAddr, TLSConfig: brokerTLS, Enroll: enrollSrv, RateLimit: rl.Middleware,
+				Verifier: credential.NewVerifier(ctrlSecret), AdminNode: publisherNode,
+				Revocation: revoc, Hook: authHook, Broker: brokerSrv, Obs: obs})
 			if cterr != nil {
 				obs.Logger.Error("failed to start TLS control endpoint", "error", cterr)
 				os.Exit(1)
