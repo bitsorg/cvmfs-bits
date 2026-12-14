@@ -43,6 +43,7 @@ import (
 	"cvmfs.io/prepub/internal/api"
 	"cvmfs.io/prepub/internal/broker"
 	"cvmfs.io/prepub/internal/cas"
+	"cvmfs.io/prepub/internal/controlplane"
 	"cvmfs.io/prepub/internal/distribute"
 	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/distribute/receiver"
@@ -857,9 +858,9 @@ func runPublisher(
 	var brokerClose func()
 	var enrollSrv *credential.EnrollServer
 	var pubCreds func() (string, string)
-	var authHook *brokerAuthHook
+	var authHook *controlplane.AuthHook
 	var ctrlSecret []byte
-	var revoc *revocation
+	var revoc *controlplane.Revocation
 	var ctrlTLSClose func()
 	var enrollOverTLS bool
 	var apiRevoke, apiUnrevoke http.Handler // on the API router; nil without broker auth
@@ -887,15 +888,14 @@ func runPublisher(
 			}
 			ctrlSecret = secret
 			revPath := filepath.Join(spoolRoot, "revoked-nodes.json")
-			rv, rerr := loadRevocation(revPath)
+			rv, rerr := controlplane.LoadRevocation(revPath, obs.Logger)
 			if rerr != nil {
 				obs.Logger.Error("embedded broker: cannot load the revocation list", "path", revPath, "error", rerr)
 				os.Exit(1)
 			}
-			rv.logger = obs.Logger
 			revoc = rv
 			minter := credential.NewMinter(secret)
-			authHook = newBrokerAuthHook(credential.NewVerifier(secret), "publisher", revoc, obs)
+			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), "publisher", revoc, obs)
 			enrollSrv = credential.NewEnrollServer(&derivedEnrollStore{secret: secret, revoc: revoc},
 				minter, func(m string, a ...any) { obs.Logger.Info(m, a...) })
 			enrollSrv.Scope = "control"
@@ -908,7 +908,7 @@ func runPublisher(
 			}
 			obs.Logger.Info("embedded broker: token authentication enabled")
 		}
-		c, brokerSrv, berr := startEmbeddedBroker(embeddedBrokerWSAddr, brokerTLS, authHook, obs)
+		c, brokerSrv, berr := controlplane.StartBroker(embeddedBrokerWSAddr, brokerTLS, authHook, obs)
 		if berr != nil {
 			obs.Logger.Error("failed to start embedded broker", "error", berr)
 			os.Exit(1)

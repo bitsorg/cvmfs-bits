@@ -22,6 +22,7 @@ import (
 
 	"cvmfs.io/prepub/internal/api"
 	"cvmfs.io/prepub/internal/broker"
+	"cvmfs.io/prepub/internal/controlplane"
 	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/httpsig"
 	"cvmfs.io/prepub/pkg/observe"
@@ -38,7 +39,7 @@ import (
 // enroll routes (the caller nils them out), or the token would still leak.
 func startControlTLS(addr string, tlsCfg *tls.Config, enroll *credential.EnrollServer,
 	rateLimit func(http.Handler) http.Handler, verifier *credential.Verifier,
-	revoc *revocation, hook *brokerAuthHook, srv *mqttbroker.Server,
+	revoc *controlplane.Revocation, hook *controlplane.AuthHook, srv *mqttbroker.Server,
 	obs *observe.Provider) (func(), error) {
 
 	if enroll == nil {
@@ -102,7 +103,7 @@ func adminOnly(verifier *credential.Verifier, core http.Handler) http.Handler {
 // broker sessions. With undo it lifts the revocation instead; that is a
 // separate route, so a publisher without it answers 404 rather than revoking.
 // The TLS control endpoints and the API routes (behind the API auth) share it.
-func revokeCore(revoc *revocation, hook *brokerAuthHook, srv *mqttbroker.Server,
+func revokeCore(revoc *controlplane.Revocation, hook *controlplane.AuthHook, srv *mqttbroker.Server,
 	obs *observe.Provider, undo bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req revokeRequest
@@ -134,7 +135,7 @@ func revokeCore(revoc *revocation, hook *brokerAuthHook, srv *mqttbroker.Server,
 		perr := revoc.Revoke(req.Node)
 		dropped := 0
 		if hook != nil && srv != nil {
-			for _, cid := range hook.clientsForNode(req.Node) {
+			for _, cid := range hook.ClientsForNode(req.Node) {
 				if cl, ok := srv.Clients.Get(cid); ok {
 					_ = srv.DisconnectClient(cl, packets.ErrAdministrativeAction)
 					dropped++

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"cvmfs.io/prepub/internal/api"
+	"cvmfs.io/prepub/internal/controlplane"
 	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/httpsig"
 	"cvmfs.io/prepub/pkg/observe"
@@ -29,7 +30,7 @@ func discardObs() *observe.Provider {
 func TestRevokeHandlerAuth(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	revoc := newRevocation()
+	revoc := controlplane.NewRevocation()
 	h := adminOnly(credential.NewVerifier(secret), revokeCore(revoc, nil, nil, discardObs(), false))
 
 	post := func(tok, body string) int {
@@ -98,7 +99,7 @@ func TestRevokeViaAPIRequest(t *testing.T) {
 // persisted denylist as the TLS endpoint.
 func TestRevokeCoreSharedDenylist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "revoked-nodes.json")
-	revoc, err := loadRevocation(path)
+	revoc, err := controlplane.LoadRevocation(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestRevokeCoreSharedDenylist(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
-	reloaded, err := loadRevocation(path)
+	reloaded, err := controlplane.LoadRevocation(path, nil)
 	if err != nil || !reloaded.IsRevoked("stratum1-a") {
 		t.Errorf("revocation not persisted: %v", err)
 	}
@@ -119,7 +120,7 @@ func TestRevokeCoreSharedDenylist(t *testing.T) {
 // persisted revocation.
 func TestRevokeCoreUndoAndValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "revoked-nodes.json")
-	revoc, err := loadRevocation(path)
+	revoc, err := controlplane.LoadRevocation(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestRevokeCoreUndoAndValidation(t *testing.T) {
 	if code := post(true, `{"node":"stratum1-a"}`); code != http.StatusOK {
 		t.Fatalf("unrevoke: %d", code)
 	}
-	reloaded, err := loadRevocation(path)
+	reloaded, err := controlplane.LoadRevocation(path, nil)
 	if err != nil || reloaded.IsRevoked("stratum1-a") || revoc.IsRevoked("stratum1-a") {
 		t.Errorf("unrevoke not applied and persisted: %v", err)
 	}
