@@ -915,8 +915,8 @@ func runPublisher(
 		}
 		brokerClose = c
 		if revoc != nil {
-			apiRevoke = revokeCore(revoc, authHook, brokerSrv, obs, false)
-			apiUnrevoke = revokeCore(revoc, authHook, brokerSrv, obs, true)
+			apiRevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, obs, false)
+			apiUnrevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, obs, true)
 		}
 		// Serve enroll/revoke over TLS so the enrollment token never travels in plaintext.
 		if embeddedBrokerAuth && enrollTLSAddr != "" {
@@ -925,7 +925,7 @@ func runPublisher(
 				os.Exit(1)
 			}
 			rl := credential.NewIPRateLimiter(5, 10, 4096, 100, 200)
-			ctClose, cterr := startControlTLS(enrollTLSAddr, brokerTLS, enrollSrv, rl.Middleware,
+			ctClose, cterr := controlplane.StartControlTLS(enrollTLSAddr, brokerTLS, enrollSrv, rl.Middleware,
 				credential.NewVerifier(ctrlSecret), revoc, authHook, brokerSrv, obs)
 			if cterr != nil {
 				obs.Logger.Error("failed to start TLS control endpoint", "error", cterr)
