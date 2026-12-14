@@ -8,12 +8,12 @@ import (
 	"cvmfs.io/prepub/internal/controlplane"
 )
 
-// publisherPresenceACL is this publisher's rule: publisherNode may do anything; others may
+// publisherPresenceACL is this publisher's rule: admin may do anything; others may
 // SUBSCRIBE freely but may only PUBLISH to their own presence topic — not
 // announce/published, nor another node's presence.
-func publisherPresenceACL(publisherNode string) controlplane.ACLRule {
+func publisherPresenceACL(admin string) controlplane.ACLRule {
 	return func(node, topic string, write bool) bool {
-		if node != "" && node == publisherNode {
+		if node != "" && node == admin {
 			return true
 		}
 		if !write {

@@ -178,7 +178,7 @@ func buildRevokeRequest(node string, undo bool, enrollURL, apiURL string) (*http
 	if len(secret) < 16 {
 		return nil, fmt.Errorf("PREPUB_HMAC_SECRET (>= 16 bytes) must be set to mint the admin token")
 	}
-	tok, _, err := credential.NewMinter(secret).Mint("publisher", "control", randNonce(), time.Minute)
+	tok, _, err := credential.NewMinter(secret).Mint(publisherNode, "control", randNonce(), time.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("minting admin token: %w", err)
 	}

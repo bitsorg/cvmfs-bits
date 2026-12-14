@@ -101,10 +101,15 @@ func envInt(name string, builtin int) int {
 
 // nodeKeyHex returns a receiver's per-node broker enrollment key (hex), derived
 // as HMAC-SHA256(secret, node). It is the pure, testable core of `prepub node-key`.
+// publisherNode is this publisher's control-plane identity: the node the ACL
+// lets do anything, the administrator of the control endpoints, and the one
+// nobody may enroll as or revoke. Not the -mode flag's "publisher".
+const publisherNode = "publisher"
+
 // "publisher" is reserved (the publisher mints its own token) and the empty node
 // is rejected; the master must be at least 16 bytes.
 func nodeKeyHex(secret []byte, node string) (string, error) {
-	if node == "" || node == "publisher" {
+	if node == "" || node == publisherNode {
 		return "", fmt.Errorf("node must be a receiver id, not empty or 'publisher'")
 	}
 	if len(secret) < 16 {
@@ -895,16 +900,16 @@ func runPublisher(
 			}
 			revoc = rv
 			minter := credential.NewMinter(secret)
-			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL("publisher"), revoc, obs)
+			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL(publisherNode), revoc, obs)
 			enrollSrv = credential.NewEnrollServer(&derivedEnrollStore{secret: secret, revoc: revoc},
 				minter, func(m string, a ...any) { obs.Logger.Info(m, a...) })
 			enrollSrv.Scope = "control"
 			pubCreds = func() (string, string) {
-				tok, _, merr := minter.Mint("publisher", "control", randNonce(), 10*time.Minute)
+				tok, _, merr := minter.Mint(publisherNode, "control", randNonce(), 10*time.Minute)
 				if merr != nil {
 					return "", ""
 				}
-				return "publisher", tok
+				return publisherNode, tok
 			}
 			obs.Logger.Info("embedded broker: token authentication enabled")
 		}
@@ -915,8 +920,8 @@ func runPublisher(
 		}
 		brokerClose = c
 		if revoc != nil {
-			apiRevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, "publisher", obs, false)
-			apiUnrevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, "publisher", obs, true)
+			apiRevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs, false)
+			apiUnrevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs, true)
 		}
 		// Serve enroll/revoke over TLS so the enrollment token never travels in plaintext.
 		if embeddedBrokerAuth && enrollTLSAddr != "" {
@@ -926,7 +931,7 @@ func runPublisher(
 			}
 			rl := credential.NewIPRateLimiter(5, 10, 4096, 100, 200)
 			ctClose, cterr := controlplane.StartControlTLS(enrollTLSAddr, brokerTLS, enrollSrv, rl.Middleware,
-				credential.NewVerifier(ctrlSecret), "publisher", revoc, authHook, brokerSrv, obs)
+				credential.NewVerifier(ctrlSecret), publisherNode, revoc, authHook, brokerSrv, obs)
 			if cterr != nil {
 				obs.Logger.Error("failed to start TLS control endpoint", "error", cterr)
 				os.Exit(1)

@@ -23,7 +23,7 @@ type derivedEnrollStore struct {
 }
 
 func (d *derivedEnrollStore) Key(node string) ([]byte, bool) {
-	if node == "" || node == "publisher" || d.revoc.IsRevoked(node) {
+	if node == "" || node == publisherNode || d.revoc.IsRevoked(node) {
 		return nil, false
 	}
 	return deriveNodeKey(d.secret, node), true
