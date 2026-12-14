@@ -23,9 +23,9 @@ import (
 // active disconnect (in-process broker) gives immediate cut-off.
 type AuthHook struct {
 	mqttbroker.HookBase
-	verifier      *credential.Verifier
-	publisherNode string // node id granted publish rights to control topics (S0)
-	obs           *observe.Provider
+	verifier *credential.Verifier
+	acl      ACLRule
+	obs      *observe.Provider
 
 	mu      sync.RWMutex
 	clients map[string]string // mqtt client-id -> authenticated node id
@@ -34,9 +34,13 @@ type AuthHook struct {
 
 // NewAuthHook builds the hook. obs must not be nil: a refused connection is
 // logged, so a nil provider panics on the first bad token, not at startup.
-func NewAuthHook(v *credential.Verifier, publisherNode string, revoc *Revocation, obs *observe.Provider) *AuthHook {
+// A nil acl denies every topic.
+func NewAuthHook(v *credential.Verifier, acl ACLRule, revoc *Revocation, obs *observe.Provider) *AuthHook {
+	if acl == nil {
+		obs.Logger.Error("control plane: no ACL rule given; every topic will be denied")
+	}
 	return &AuthHook{
-		verifier: v, publisherNode: publisherNode, obs: obs,
+		verifier: v, acl: acl, obs: obs,
 		clients: map[string]string{}, revoc: revoc,
 	}
 }
@@ -64,20 +68,27 @@ func (h *AuthHook) authNode(token string) (string, bool) {
 	return claims.Node, true
 }
 
-// aclAllowed is the pure, testable authorization rule. The publisher may do
-// anything; receivers may SUBSCRIBE freely but may only PUBLISH to their own
-// presence topic — not announce/published, nor another node's presence.
-func aclAllowed(node, publisherNode, topic string, write bool) bool {
-	if node != "" && node == publisherNode {
-		return true
+// ACLRule decides whether an authenticated node may read or write a topic;
+// each service supplies its own. Called on every publish and subscribe, from
+// many goroutines, so it must be fast, non-blocking and must not panic.
+type ACLRule func(node, topic string, write bool) bool
+
+// PublisherPresenceACL is prepub's rule: publisherNode may do anything; others may
+// SUBSCRIBE freely but may only PUBLISH to their own presence topic — not
+// announce/published, nor another node's presence.
+func PublisherPresenceACL(publisherNode string) ACLRule {
+	return func(node, topic string, write bool) bool {
+		if node != "" && node == publisherNode {
+			return true
+		}
+		if !write {
+			return true
+		}
+		if node == "" || broker.ValidateNodeID(node) != nil {
+			return false
+		}
+		return topic == broker.PresenceTopic(node)
 	}
-	if !write {
-		return true
-	}
-	if node == "" || broker.ValidateNodeID(node) != nil {
-		return false
-	}
-	return topic == broker.PresenceTopic(node)
 }
 
 func (h *AuthHook) OnConnectAuthenticate(cl *mqttbroker.Client, pk packets.Packet) bool {
@@ -103,8 +114,10 @@ func (h *AuthHook) OnACLCheck(cl *mqttbroker.Client, topic string, write bool) b
 	// The authenticated node is stored on the connection (set from the verified
 	// token in OnConnectAuthenticate), so it is correct for the whole connection
 	// lifetime and immune to the clients-map / OnDisconnect reconnect race.
-	node := string(cl.Properties.Username)
-	return aclAllowed(node, h.publisherNode, topic, write)
+	if h.acl == nil { // no rule configured: deny, never allow
+		return false
+	}
+	return h.acl(string(cl.Properties.Username), topic, write)
 }
 
 func (h *AuthHook) OnDisconnect(cl *mqttbroker.Client, _ error, _ bool) {

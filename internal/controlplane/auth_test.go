@@ -23,7 +23,7 @@ func discardObs() *observe.Provider {
 func TestAuthHook(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), "publisher", NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
 
 	pubTok, _, _ := m.Mint("publisher", "control", "n1", time.Minute)
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n2", time.Minute)
@@ -50,29 +50,33 @@ func TestAuthHook(t *testing.T) {
 	}
 
 	// Authorization
-	if !aclAllowed("publisher", "publisher", "cvmfs/repos/r/announce", true) {
+	rule := PublisherPresenceACL("publisher")
+	if !rule("publisher", "cvmfs/repos/r/announce", true) {
 		t.Error("publisher must be allowed to publish announce")
 	}
-	if aclAllowed("stratum1-a", "publisher", "cvmfs/repos/r/announce", true) {
+	if rule("stratum1-a", "cvmfs/repos/r/announce", true) {
 		t.Error("receiver must NOT be allowed to publish announce")
 	}
-	if aclAllowed("stratum1-a", "publisher", "cvmfs/repos/r/published", true) {
+	if rule("stratum1-a", "cvmfs/repos/r/published", true) {
 		t.Error("receiver must NOT be allowed to publish published")
 	}
-	if aclAllowed("stratum1-a", "publisher", "cvmfs/receivers/stratum1-a/ready", true) {
+	if rule("stratum1-a", "cvmfs/receivers/stratum1-a/ready", true) {
 		t.Error("receiver must NOT be allowed to publish ready")
 	}
-	if !aclAllowed("stratum1-a", "publisher", "cvmfs/receivers/stratum1-a/presence", true) {
+	if !rule("stratum1-a", "cvmfs/receivers/stratum1-a/presence", true) {
 		t.Error("receiver must be allowed to publish its presence")
 	}
-	if aclAllowed("stratum1-a", "publisher", "cvmfs/receivers/stratum1-b/presence", true) {
+	if rule("stratum1-a", "cvmfs/receivers/stratum1-b/presence", true) {
 		t.Error("receiver must NOT be allowed to publish another node's presence")
 	}
-	if aclAllowed("stratum1-a", "publisher", "cvmfs/repos/r/presence", true) {
+	if rule("stratum1-a", "cvmfs/repos/r/presence", true) {
 		t.Error("receiver must NOT publish a non-presence topic containing /presence")
 	}
-	if !aclAllowed("stratum1-a", "publisher", "cvmfs/repos/r/announce", false) {
+	if !rule("stratum1-a", "cvmfs/repos/r/announce", false) {
 		t.Error("receiver must be allowed to subscribe announce")
+	}
+	if rule("", "cvmfs/repos/r/announce", true) {
+		t.Error("a node with no identity must not be allowed to publish")
 	}
 }
 
@@ -84,7 +88,7 @@ func TestAuthHook(t *testing.T) {
 func TestAuthHookConnectionIdentity(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), "publisher", NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
 
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n1", time.Minute)
 	pubTok, _, _ := m.Mint("publisher", "control", "n2", time.Minute)
@@ -130,7 +134,7 @@ func TestAuthHookConnectionIdentity(t *testing.T) {
 // observe provider.
 func TestAuthHookRejectsBadToken(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
-	h := NewAuthHook(credential.NewVerifier(secret), "publisher", NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), PublisherPresenceACL("publisher"), NewRevocation(), discardObs())
 	cl := &mqttbroker.Client{}
 	cl.ID = "recv-bad"
 	var pk packets.Packet
@@ -140,5 +144,25 @@ func TestAuthHookRejectsBadToken(t *testing.T) {
 	}
 	if got := string(cl.Properties.Username); got != "" {
 		t.Errorf("a refused connection must carry no node identity, got %q", got)
+	}
+}
+
+// A hook with no rule denies every topic, rather than falling open.
+func TestAuthHookNoRuleDenies(t *testing.T) {
+	secret := []byte("test-secret-at-least-32-bytes-long!!")
+	m := credential.NewMinter(secret)
+	h := NewAuthHook(credential.NewVerifier(secret), nil, NewRevocation(), discardObs())
+	tok, _, _ := m.Mint("publisher", "control", "n1", time.Minute)
+	cl := &mqttbroker.Client{}
+	cl.ID = "pub-1"
+	var pk packets.Packet
+	pk.Connect.Password = []byte(tok)
+	if !h.OnConnectAuthenticate(cl, pk) {
+		t.Fatal("a valid token must still authenticate")
+	}
+	for _, write := range []bool{false, true} {
+		if h.OnACLCheck(cl, "cvmfs/repos/r/announce", write) {
+			t.Errorf("write=%v: no rule must mean no access, even for the publisher", write)
+		}
 	}
 }
