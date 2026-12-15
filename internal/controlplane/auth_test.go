@@ -13,11 +13,10 @@ import (
 	"github.com/mochi-mqtt/server/v2/packets"
 
 	"cvmfs.io/prepub/internal/distribute/credential"
-	"cvmfs.io/prepub/pkg/observe"
 )
 
-func discardObs() *observe.Provider {
-	return &observe.Provider{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 // testACL tells the publisher from any other node, and lets a node write only
@@ -38,7 +37,7 @@ func testACL(publisher string) ACLRule {
 func TestAuthHook(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardLogger())
 
 	pubTok, _, _ := m.Mint("publisher", "control", "n1", time.Minute)
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n2", time.Minute)
@@ -73,7 +72,7 @@ func TestAuthHook(t *testing.T) {
 func TestAuthHookConnectionIdentity(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardLogger())
 
 	recvTok, _, _ := m.Mint("stratum1-a", "control", "n1", time.Minute)
 	pubTok, _, _ := m.Mint("publisher", "control", "n2", time.Minute)
@@ -128,10 +127,10 @@ func TestAuthHookConnectionIdentity(t *testing.T) {
 }
 
 // A bad token is refused, and refusing it logs — the path that dereferences the
-// observe provider.
+// logger.
 func TestAuthHookRejectsBadToken(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
-	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), testACL("publisher"), NewRevocation(), discardLogger())
 	cl := &mqttbroker.Client{}
 	cl.ID = "recv-bad"
 	var pk packets.Packet
@@ -148,7 +147,7 @@ func TestAuthHookRejectsBadToken(t *testing.T) {
 func TestAuthHookNoRuleDenies(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
-	h := NewAuthHook(credential.NewVerifier(secret), nil, NewRevocation(), discardObs())
+	h := NewAuthHook(credential.NewVerifier(secret), nil, NewRevocation(), discardLogger())
 	tok, _, _ := m.Mint("publisher", "control", "n1", time.Minute)
 	cl := &mqttbroker.Client{}
 	cl.ID = "pub-1"

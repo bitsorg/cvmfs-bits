@@ -14,7 +14,6 @@ import (
 
 	"cvmfs.io/prepub/internal/controlplane"
 	"cvmfs.io/prepub/internal/distribute/credential"
-	"cvmfs.io/prepub/pkg/observe"
 )
 
 // The publisher may do anything; a receiver may read anything but publish only
@@ -58,9 +57,8 @@ func TestPublisherPresenceACL(t *testing.T) {
 // or missing rule at that call site does not pass unnoticed.
 func TestPublisherPresenceACLThroughHook(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
-	obs := &observe.Provider{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h := controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL("publisher"),
-		controlplane.NewRevocation(), obs)
+		controlplane.NewRevocation(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	tok, _, _ := credential.NewMinter(secret).Mint("stratum1-a", "control", "n1", time.Minute)
 
 	cl := &mqttbroker.Client{}

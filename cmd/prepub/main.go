@@ -900,7 +900,7 @@ func runPublisher(
 			}
 			revoc = rv
 			minter := credential.NewMinter(secret)
-			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL(publisherNode), revoc, obs)
+			authHook = controlplane.NewAuthHook(credential.NewVerifier(secret), publisherPresenceACL(publisherNode), revoc, obs.Logger)
 			enrollSrv = credential.NewEnrollServer(&derivedEnrollStore{secret: secret, revoc: revoc},
 				minter, func(m string, a ...any) { obs.Logger.Info(m, a...) })
 			enrollSrv.Scope = "control"
@@ -913,15 +913,15 @@ func runPublisher(
 			}
 			obs.Logger.Info("embedded broker: token authentication enabled")
 		}
-		c, brokerSrv, berr := controlplane.StartBroker(embeddedBrokerWSAddr, brokerTLS, authHook, obs)
+		c, brokerSrv, berr := controlplane.StartBroker(embeddedBrokerWSAddr, brokerTLS, authHook, obs.Logger)
 		if berr != nil {
 			obs.Logger.Error("failed to start embedded broker", "error", berr)
 			os.Exit(1)
 		}
 		brokerClose = c
 		if revoc != nil {
-			apiRevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs, false)
-			apiUnrevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs, true)
+			apiRevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs.Logger, false)
+			apiUnrevoke = controlplane.RevokeHandler(revoc, authHook, brokerSrv, publisherNode, obs.Logger, true)
 		}
 		// Serve enroll/revoke over TLS so the enrollment token never travels in plaintext.
 		if embeddedBrokerAuth && enrollTLSAddr != "" {
@@ -933,7 +933,7 @@ func runPublisher(
 			ctClose, cterr := controlplane.StartControlTLS(controlplane.ControlTLSConfig{
 				Addr: enrollTLSAddr, TLSConfig: brokerTLS, Enroll: enrollSrv, RateLimit: rl.Middleware,
 				Verifier: credential.NewVerifier(ctrlSecret), AdminNode: publisherNode,
-				Revocation: revoc, Hook: authHook, Broker: brokerSrv, Obs: obs})
+				Revocation: revoc, Hook: authHook, Broker: brokerSrv, Logger: obs.Logger})
 			if cterr != nil {
 				obs.Logger.Error("failed to start TLS control endpoint", "error", cterr)
 				os.Exit(1)

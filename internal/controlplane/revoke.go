@@ -6,13 +6,13 @@ package controlplane
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/packets"
 
 	"cvmfs.io/prepub/internal/broker"
-	"cvmfs.io/prepub/pkg/observe"
 )
 
 // RevokeRequest names exactly one node; unknown fields are refused.
@@ -27,11 +27,11 @@ type RevokeRequest struct {
 // The TLS control endpoints and the API routes (behind the API auth) share it.
 // It carries no authorization of its own: every caller must gate it.
 func RevokeHandler(revoc *Revocation, hook *AuthHook, srv *mqttbroker.Server,
-	adminNode string, obs *observe.Provider, undo bool) http.Handler {
+	adminNode string, log *slog.Logger, undo bool) http.Handler {
 	// Without a named administrator the guard below cannot fire, which would
 	// leave that identity revocable by anyone past the caller's own gate.
 	if adminNode == "" {
-		obs.Logger.Error("control plane: no administrator named; refusing to serve revoke")
+		log.Error("control plane: no administrator named; refusing to serve revoke")
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "revoke is disabled: no administrator is configured", http.StatusInternalServerError)
 		})
@@ -55,11 +55,11 @@ func RevokeHandler(revoc *Revocation, hook *AuthHook, srv *mqttbroker.Server,
 		w.Header().Set("Content-Type", "application/json")
 		if undo {
 			if err := revoc.Unrevoke(req.Node); err != nil {
-				obs.Logger.Error("control-plane: un-revoke not saved; node stays revoked", "node", req.Node, "error", err)
+				log.Error("control-plane: un-revoke not saved; node stays revoked", "node", req.Node, "error", err)
 				http.Error(w, "still revoked: saving the denylist failed", http.StatusInternalServerError)
 				return
 			}
-			obs.Logger.Info("control-plane: node un-revoked", "node", req.Node)
+			log.Info("control-plane: node un-revoked", "node", req.Node)
 			_ = json.NewEncoder(w).Encode(map[string]any{"unrevoked": req.Node})
 			return
 		}
@@ -74,12 +74,12 @@ func RevokeHandler(revoc *Revocation, hook *AuthHook, srv *mqttbroker.Server,
 			}
 		}
 		if perr != nil {
-			obs.Logger.Error("control-plane: node revoked but the denylist could not be saved",
+			log.Error("control-plane: node revoked but the denylist could not be saved",
 				"node", req.Node, "sessions_dropped", dropped, "error", perr)
 			http.Error(w, "revoked until restart only: saving the denylist failed", http.StatusInternalServerError)
 			return
 		}
-		obs.Logger.Info("control-plane: node revoked", "node", req.Node, "sessions_dropped", dropped)
+		log.Info("control-plane: node revoked", "node", req.Node, "sessions_dropped", dropped)
 		_ = json.NewEncoder(w).Encode(map[string]any{"revoked": req.Node, "sessions_dropped": dropped})
 	})
 }

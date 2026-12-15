@@ -6,6 +6,7 @@ package controlplane
 import (
 	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 
 	"cvmfs.io/prepub/internal/distribute/credential"
-	"cvmfs.io/prepub/pkg/observe"
 )
 
 // ControlTLSConfig is what the control endpoints need. Hook, Broker and
@@ -30,7 +30,7 @@ type ControlTLSConfig struct {
 	Revocation *Revocation
 	Hook       *AuthHook
 	Broker     *mqttbroker.Server
-	Obs        *observe.Provider
+	Logger     *slog.Logger
 }
 
 // Validate reports the first required field that is missing, naming it, so a
@@ -49,8 +49,8 @@ func (c ControlTLSConfig) Validate() error {
 		return fmt.Errorf("control endpoints: AdminNode is required")
 	case c.Revocation == nil:
 		return fmt.Errorf("control endpoints: Revocation is required")
-	case c.Obs == nil:
-		return fmt.Errorf("control endpoints: Obs is required")
+	case c.Logger == nil:
+		return fmt.Errorf("control endpoints: Logger is required")
 	}
 	return nil
 }
@@ -80,9 +80,9 @@ func StartControlTLS(c ControlTLSConfig) (func(), error) {
 	mux.Handle("/control/challenge", eh)
 	mux.Handle("/control/enroll", eh)
 	mux.Handle("/control/revoke", adminOnly(c.Verifier, c.AdminNode,
-		RevokeHandler(c.Revocation, c.Hook, c.Broker, c.AdminNode, c.Obs, false)))
+		RevokeHandler(c.Revocation, c.Hook, c.Broker, c.AdminNode, c.Logger, false)))
 	mux.Handle("/control/unrevoke", adminOnly(c.Verifier, c.AdminNode,
-		RevokeHandler(c.Revocation, c.Hook, c.Broker, c.AdminNode, c.Obs, true)))
+		RevokeHandler(c.Revocation, c.Hook, c.Broker, c.AdminNode, c.Logger, true)))
 
 	httpSrv := &http.Server{
 		Handler:           mux,
@@ -96,10 +96,10 @@ func StartControlTLS(c ControlTLSConfig) (func(), error) {
 	}
 	go func() {
 		if err := httpSrv.ServeTLS(ln, "", ""); err != nil && err != http.ErrServerClosed {
-			c.Obs.Logger.Error("control-plane TLS listener error", "error", err)
+			c.Logger.Error("control-plane TLS listener error", "error", err)
 		}
 	}()
-	c.Obs.Logger.Info("control-plane: TLS enroll/revoke listener started", "addr", c.Addr)
+	c.Logger.Info("control-plane: TLS enroll/revoke listener started", "addr", c.Addr)
 	return func() { _ = httpSrv.Close() }, nil
 }
 

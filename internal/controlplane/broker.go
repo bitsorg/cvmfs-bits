@@ -3,18 +3,17 @@
 
 // Package controlplane holds the MQTT control plane: the embedded broker, the
 // token authentication and topic ACL of its clients, and the revocation
-// denylist. The commands of this module share it; being under internal/ it is
-// not importable from another module.
+// denylist. The services of a bits site share it, and a CVMFS publisher shares
+// it with its receivers.
 package controlplane
 
 import (
 	"crypto/tls"
+	"log/slog"
 
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/hooks/auth"
 	"github.com/mochi-mqtt/server/v2/listeners"
-
-	"cvmfs.io/prepub/pkg/observe"
 )
 
 // StartBroker starts an in-process Mochi MQTT broker exposing a single
@@ -24,7 +23,7 @@ import (
 //
 // With no authHook the listener is allow-all (dev/testbed); production passes a
 // token-auth hook. Caller must call the returned func on shutdown.
-func StartBroker(wsAddr string, tlsCfg *tls.Config, authHook *AuthHook, obs *observe.Provider) (func(), *mqttbroker.Server, error) {
+func StartBroker(wsAddr string, tlsCfg *tls.Config, authHook *AuthHook, log *slog.Logger) (func(), *mqttbroker.Server, error) {
 	server := mqttbroker.New(&mqttbroker.Options{InlineClient: false})
 	if authHook != nil {
 		if err := server.AddHook(authHook, nil); err != nil {
@@ -41,13 +40,13 @@ func StartBroker(wsAddr string, tlsCfg *tls.Config, authHook *AuthHook, obs *obs
 	}
 	go func() {
 		if err := server.Serve(); err != nil {
-			obs.Logger.Error("embedded broker serve error", "error", err)
+			log.Error("embedded broker serve error", "error", err)
 		}
 	}()
 	scheme := "ws"
 	if tlsCfg != nil {
 		scheme = "wss"
 	}
-	obs.Logger.Info("embedded MQTT broker started", "transport", scheme, "ws_addr", wsAddr)
+	log.Info("embedded MQTT broker started", "transport", scheme, "ws_addr", wsAddr)
 	return func() { _ = server.Close() }, server, nil
 }

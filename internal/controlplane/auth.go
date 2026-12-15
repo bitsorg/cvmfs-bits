@@ -5,13 +5,13 @@ package controlplane
 
 import (
 	"bytes"
+	"log/slog"
 	"sync"
 
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/packets"
 
 	"cvmfs.io/prepub/internal/distribute/credential"
-	"cvmfs.io/prepub/pkg/observe"
 )
 
 // AuthHook authenticates and authorizes control-plane MQTT clients with
@@ -24,22 +24,22 @@ type AuthHook struct {
 	mqttbroker.HookBase
 	verifier *credential.Verifier
 	acl      ACLRule
-	obs      *observe.Provider
+	log      *slog.Logger
 
 	mu      sync.RWMutex
 	clients map[string]string // mqtt client-id -> authenticated node id
 	revoc   *Revocation       // shared revocation denylist
 }
 
-// NewAuthHook builds the hook. obs must not be nil: a refused connection is
-// logged, so a nil provider panics on the first bad token, not at startup.
+// NewAuthHook builds the hook. log must not be nil: a refused connection is
+// logged, so a nil logger panics on the first bad token, not at startup.
 // A nil acl denies every topic.
-func NewAuthHook(v *credential.Verifier, acl ACLRule, revoc *Revocation, obs *observe.Provider) *AuthHook {
+func NewAuthHook(v *credential.Verifier, acl ACLRule, revoc *Revocation, log *slog.Logger) *AuthHook {
 	if acl == nil {
-		obs.Logger.Error("control plane: no ACL rule given; every topic will be denied")
+		log.Error("control plane: no ACL rule given; every topic will be denied")
 	}
 	return &AuthHook{
-		verifier: v, acl: acl, obs: obs,
+		verifier: v, acl: acl, log: log,
 		clients: map[string]string{}, revoc: revoc,
 	}
 }
@@ -75,7 +75,7 @@ type ACLRule func(node, topic string, write bool) bool
 func (h *AuthHook) OnConnectAuthenticate(cl *mqttbroker.Client, pk packets.Packet) bool {
 	node, ok := h.authNode(string(pk.Connect.Password))
 	if !ok {
-		h.obs.Logger.Warn("broker: connection rejected (bad/expired/revoked token)", "client", cl.ID)
+		h.log.Warn("broker: connection rejected (bad/expired/revoked token)", "client", cl.ID)
 		return false
 	}
 	h.mu.Lock()

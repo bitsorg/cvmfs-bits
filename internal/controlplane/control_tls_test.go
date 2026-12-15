@@ -22,7 +22,7 @@ func TestRevokeHandlerAuth(t *testing.T) {
 	secret := []byte("test-secret-at-least-32-bytes-long!!")
 	m := credential.NewMinter(secret)
 	revoc := NewRevocation()
-	h := adminOnly(credential.NewVerifier(secret), "publisher", RevokeHandler(revoc, nil, nil, "publisher", discardObs(), false))
+	h := adminOnly(credential.NewVerifier(secret), "publisher", RevokeHandler(revoc, nil, nil, "publisher", discardLogger(), false))
 
 	post := func(tok, body string) int {
 		r := httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body))
@@ -64,7 +64,7 @@ func TestRevokeHandlerAdminIsNamed(t *testing.T) {
 	m := credential.NewMinter(secret)
 	revoc := NewRevocation()
 	h := adminOnly(credential.NewVerifier(secret), "bits-admin",
-		RevokeHandler(revoc, nil, nil, "bits-admin", discardObs(), false))
+		RevokeHandler(revoc, nil, nil, "bits-admin", discardLogger(), false))
 
 	post := func(tok, body string) int {
 		r := httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body))
@@ -100,7 +100,7 @@ func TestRevokeCoreSharedDenylist(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	RevokeHandler(revoc, nil, nil, "publisher", discardObs(), false).ServeHTTP(rec,
+	RevokeHandler(revoc, nil, nil, "publisher", discardLogger(), false).ServeHTTP(rec,
 		httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(`{"node":"stratum1-a"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
@@ -122,7 +122,7 @@ func TestRevokeCoreUndoAndValidation(t *testing.T) {
 	}
 	post := func(undo bool, body string) int {
 		rec := httptest.NewRecorder()
-		RevokeHandler(revoc, nil, nil, "publisher", discardObs(), undo).ServeHTTP(rec,
+		RevokeHandler(revoc, nil, nil, "publisher", discardLogger(), undo).ServeHTTP(rec,
 			httptest.NewRequest(http.MethodPost, "/control/revoke", strings.NewReader(body)))
 		return rec.Code
 	}
@@ -150,7 +150,7 @@ func TestRevokeCoreUndoAndValidation(t *testing.T) {
 // serve rather than leaving that identity revocable.
 func TestRevokeHandlerRefusesWithoutAdmin(t *testing.T) {
 	revoc := NewRevocation()
-	h := RevokeHandler(revoc, nil, nil, "", discardObs(), false)
+	h := RevokeHandler(revoc, nil, nil, "", discardLogger(), false)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/control/revoke",
 		strings.NewReader(`{"node":"publisher"}`)))
@@ -170,7 +170,7 @@ func TestControlTLSConfigValidate(t *testing.T) {
 		return ControlTLSConfig{
 			Addr: ":0", TLSConfig: &tls.Config{}, Enroll: &credential.EnrollServer{},
 			Verifier: credential.NewVerifier(secret), AdminNode: "bits-admin",
-			Revocation: NewRevocation(), Obs: discardObs(),
+			Revocation: NewRevocation(), Logger: discardLogger(),
 		}
 	}
 	if err := full().Validate(); err != nil {
@@ -192,7 +192,7 @@ func TestControlTLSConfigValidate(t *testing.T) {
 		{"Verifier", func(c *ControlTLSConfig) { c.Verifier = nil }},
 		{"AdminNode", func(c *ControlTLSConfig) { c.AdminNode = "" }},
 		{"Revocation", func(c *ControlTLSConfig) { c.Revocation = nil }},
-		{"Obs", func(c *ControlTLSConfig) { c.Obs = nil }},
+		{"Logger", func(c *ControlTLSConfig) { c.Logger = nil }},
 	} {
 		c := full()
 		tc.mutate(&c)
