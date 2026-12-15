@@ -124,13 +124,13 @@ func run(site, wsAddr, tlsCert, tlsKey, controlAddr, tokensPath, revokedPath, ma
 
 	minter := credential.NewMinter(secret)
 	verifier := credential.NewVerifier(secret)
-	hook := controlplane.NewAuthHook(verifier, hostACL(site, master), revoc, obs)
+	hook := controlplane.NewAuthHook(verifier, hostACL(site, master), revoc, obs.Logger)
 	if l, lerr := net.Listen("tcp", wsAddr); lerr != nil {
 		return fmt.Errorf("the broker cannot bind %s: %w", wsAddr, lerr)
 	} else if cerr := l.Close(); cerr != nil {
 		return fmt.Errorf("probing %s: %w", wsAddr, cerr)
 	}
-	closeBroker, srv, err := controlplane.StartBroker(wsAddr, tlsCfg, hook, obs)
+	closeBroker, srv, err := controlplane.StartBroker(wsAddr, tlsCfg, hook, obs.Logger)
 	if err != nil {
 		return fmt.Errorf("starting the broker: %w", err)
 	}
@@ -143,7 +143,7 @@ func run(site, wsAddr, tlsCert, tlsKey, controlAddr, tokensPath, revokedPath, ma
 	closeControl, err := controlplane.StartControlTLS(controlplane.ControlTLSConfig{
 		Addr: controlAddr, TLSConfig: tlsCfg, Enroll: enroll, RateLimit: rl.Middleware,
 		Verifier: verifier, AdminNode: master,
-		Revocation: revoc, Hook: hook, Broker: srv, Obs: obs})
+		Revocation: revoc, Hook: hook, Broker: srv, Logger: obs.Logger})
 	if err != nil {
 		return fmt.Errorf("starting the control endpoints: %w", err)
 	}
