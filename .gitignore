@@ -3,6 +3,7 @@
 # (e.g. cmd/prepub/ was being silently gitignored by the bare "prepub" pattern)
 /bin/
 /prepub
+/bits-messenger
 
 # Go build cache and test output
 *.test

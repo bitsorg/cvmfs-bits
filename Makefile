@@ -9,6 +9,8 @@ build:
 	@echo "Building cvmfs-prepub..."
 	@mkdir -p bin
 	go build -v -ldflags "$(LDFLAGS)" -o bin/cvmfs-prepub  ./cmd/prepub
+	@echo "Building bits-messenger..."
+	go build -v -ldflags "$(LDFLAGS)" -o bin/bits-messenger ./cmd/bits-messenger
 
 test:
 	@echo "Running tests..."
