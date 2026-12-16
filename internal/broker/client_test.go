@@ -6,6 +6,8 @@ package broker
 import (
 	"strings"
 	"testing"
+
+	"github.com/bitsorg/bits-controlplane/controlplane"
 )
 
 // ── validateTLSScheme ─────────────────────────────────────────────────────────
@@ -157,6 +159,29 @@ func TestEphemeralClientKeepsNoSession(t *testing.T) {
 		}
 		if opts.CleanSession != tc.wantClean {
 			t.Errorf("%s: CleanSession=%v, want %v", tc.name, opts.CleanSession, tc.wantClean)
+		}
+	}
+}
+
+// TestWithinPacketBudget: over the broker's limit the connection is dropped and
+// the will published, so a host that oversends flaps its presence. Refusing the
+// publish turns that into one failed call. Truncation is not an option here —
+// the payload is already encoded, and a cut JSON document cannot be parsed.
+func TestWithinPacketBudget(t *testing.T) {
+	const topic = "bits/cern/host/state"
+	for _, tc := range []struct {
+		name    string
+		payload int
+		wantErr bool
+	}{
+		{"an ordinary message", 4 << 10, false},
+		{"just under the limit", controlplane.MaxPacketSize - len(topic) - 16, false},
+		{"just over the limit", controlplane.MaxPacketSize - len(topic) - 15, true},
+		{"far over the limit", 4 * controlplane.MaxPacketSize, true},
+	} {
+		err := withinPacketBudget(topic, make([]byte, tc.payload))
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s (%d bytes): error=%v, want error=%v", tc.name, tc.payload, err, tc.wantErr)
 		}
 	}
 }

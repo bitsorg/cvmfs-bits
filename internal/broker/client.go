@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bitsorg/bits-controlplane/controlplane"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
@@ -190,6 +191,23 @@ func (c *Client) IsConnected() bool {
 	return c.connected.Load()
 }
 
+// withinPacketBudget refuses a payload the broker would not accept. Over the
+// limit the broker drops the connection AND publishes the will, so a host that
+// oversends flaps its presence; a refusal here is one failed publish instead.
+//
+// It cannot truncate: the payload is already encoded, and a cut JSON document is
+// one the receiver cannot parse. A field that may grow is shortened by whoever
+// builds the message, before it is marshalled, and marked as shortened.
+func withinPacketBudget(topic string, payload []byte) error {
+	// Fixed header, topic name and the length varints share the budget with the
+	// payload; 16 bytes covers the worst case for a topic of this length.
+	if n := len(payload) + len(topic) + 16; n > controlplane.MaxPacketSize {
+		return fmt.Errorf("broker: message for topic %q is %d bytes, over the %d the broker accepts",
+			topic, n, controlplane.MaxPacketSize)
+	}
+	return nil
+}
+
 // Publish serialises v as JSON and publishes it to topic with the given QoS and
 // retained flag.  It blocks until the broker acknowledges the publish (for QoS
 // ≥ 1) or until the operation times out.
@@ -197,6 +215,9 @@ func (c *Client) Publish(topic string, qos byte, retained bool, v any) error {
 	payload, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("broker: marshalling payload for topic %q: %w", topic, err)
+	}
+	if err := withinPacketBudget(topic, payload); err != nil {
+		return err
 	}
 	tok := c.inner.Publish(topic, qos, retained, payload)
 	if !tok.WaitTimeout(10 * time.Second) {
@@ -216,6 +237,11 @@ func ConfigureLWT(opts *mqtt.ClientOptions, topic string, qos byte, retained boo
 	payload, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("broker: marshalling LWT payload for topic %q: %w", topic, err)
+	}
+	// A will travels inside CONNECT, so an oversize one is refused at connect
+	// time, which looks like a credential problem rather than a size problem.
+	if err := withinPacketBudget(topic, payload); err != nil {
+		return err
 	}
 	opts.SetWill(topic, string(payload), qos, retained)
 	return nil
