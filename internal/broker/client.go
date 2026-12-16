@@ -81,24 +81,10 @@ func (c *Client) SetReconnectHandler(fn func()) {
 	c.reconnectMu.Unlock()
 }
 
-// New connects to the MQTT broker and returns a ready Client.
-//
-// The caller is responsible for calling Disconnect when the client is no longer
-// needed.  If the broker is temporarily unavailable after the initial connect
-// attempt the Paho library will reconnect in the background.
-func New(cfg Config) (*Client, error) {
-	if cfg.BrokerURL == "" {
-		return nil, fmt.Errorf("broker: BrokerURL must not be empty")
-	}
-	clientID := cfg.ClientID
-	if clientID == "" {
-		if h, err := os.Hostname(); err == nil {
-			clientID = h
-		} else {
-			clientID = "cvmfs-prepub"
-		}
-	}
-
+// baseOptions builds the client options both constructors share: broker address
+// and identity, reconnect behaviour, control-plane credentials and, when a CA is
+// configured, TLS verification.
+func baseOptions(cfg Config, clientID string) (*mqtt.ClientOptions, error) {
 	opts := mqtt.NewClientOptions().
 		AddBroker(cfg.BrokerURL).
 		SetClientID(clientID).
@@ -122,13 +108,38 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("broker: building TLS config: %w", err)
 	}
 	if tlsCfg != nil {
-		// A CA was supplied but the URL scheme won't activate TLS — the
-		// Paho library ignores SetTLSConfig for plain tcp:// or ws://.
-		// Return an error rather than silently dropping it.
+		// A CA was supplied but the URL scheme won't activate TLS — the Paho
+		// library ignores SetTLSConfig for plain tcp:// or ws://. Return an
+		// error rather than silently dropping it.
 		if err := validateTLSScheme(cfg.BrokerURL); err != nil {
 			return nil, err
 		}
 		opts.SetTLSConfig(tlsCfg)
+	}
+	return opts, nil
+}
+
+// New connects to the MQTT broker and returns a ready Client.
+//
+// The caller is responsible for calling Disconnect when the client is no longer
+// needed.  If the broker is temporarily unavailable after the initial connect
+// attempt the Paho library will reconnect in the background.
+func New(cfg Config) (*Client, error) {
+	if cfg.BrokerURL == "" {
+		return nil, fmt.Errorf("broker: BrokerURL must not be empty")
+	}
+	clientID := cfg.ClientID
+	if clientID == "" {
+		if h, err := os.Hostname(); err == nil {
+			clientID = h
+		} else {
+			clientID = "cvmfs-prepub"
+		}
+	}
+
+	opts, err := baseOptions(cfg, clientID)
+	if err != nil {
+		return nil, err
 	}
 
 	c := &Client{cfg: cfg}
@@ -299,30 +310,9 @@ func NewWithLWT(cfg Config, lwtTopic string, lwtQoS byte, lwtRetained bool, lwtP
 		}
 	}
 
-	opts := mqtt.NewClientOptions().
-		AddBroker(cfg.BrokerURL).
-		SetClientID(clientID).
-		SetKeepAlive(defaultKeepAlive).
-		SetAutoReconnect(true).
-		SetConnectRetryInterval(defaultReconnectWait).
-		SetCleanSession(false)
-
-	if cfg.CredentialsProvider != nil {
-		opts.SetCredentialsProvider(cfg.CredentialsProvider)
-	} else if cfg.Username != "" || cfg.Password != "" {
-		opts.SetUsername(cfg.Username)
-		opts.SetPassword(cfg.Password)
-	}
-
-	tlsCfg, err := buildTLSConfig(cfg)
+	opts, err := baseOptions(cfg, clientID)
 	if err != nil {
-		return nil, fmt.Errorf("broker: building TLS config: %w", err)
-	}
-	if tlsCfg != nil {
-		if err := validateTLSScheme(cfg.BrokerURL); err != nil {
-			return nil, err
-		}
-		opts.SetTLSConfig(tlsCfg)
+		return nil, err
 	}
 
 	// Configure LWT before connecting.
