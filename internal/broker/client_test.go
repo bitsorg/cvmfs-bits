@@ -136,3 +136,27 @@ func TestMessage_Decode_InvalidJSON(t *testing.T) {
 		t.Error("expected error for invalid JSON payload, got nil")
 	}
 }
+
+// TestEphemeralClientKeepsNoSession: the one-shot publishers derive a unique
+// client id per message, so a kept session for one of them can never be
+// resumed — it just holds that id, its subscriptions and its queued messages
+// until the broker's session expiry runs out. Long-lived clients must still
+// keep theirs, or their subscriptions would not survive a reconnect.
+func TestEphemeralClientKeepsNoSession(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cfg       Config
+		wantClean bool
+	}{
+		{"one-shot publisher", Config{BrokerURL: "tcp://localhost:1883", Ephemeral: true}, true},
+		{"long-lived client", Config{BrokerURL: "tcp://localhost:1883"}, false},
+	} {
+		opts, err := baseOptions(tc.cfg, "test-id")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if opts.CleanSession != tc.wantClean {
+			t.Errorf("%s: CleanSession=%v, want %v", tc.name, opts.CleanSession, tc.wantClean)
+		}
+	}
+}

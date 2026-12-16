@@ -1075,6 +1075,9 @@ func (o *Orchestrator) publishMQTTNotification(repo, newRootHash string) {
 	} else {
 		cfg.ClientID = cfg.ClientID + "-notify-" + suffix
 	}
+	// Published once and disconnected: a kept session under this one-off id
+	// could never be resumed, and would hold the id until the expiry ran out.
+	cfg.Ephemeral = true
 
 	client, err := broker.New(cfg)
 	if err != nil {
@@ -1144,6 +1147,9 @@ func (o *Orchestrator) publishAnnounce(j *job.Job, repo, payloadID string, total
 	} else {
 		cfg.ClientID = cfg.ClientID + "-announce-" + suffix
 	}
+	// Published once and disconnected: a kept session under this one-off id
+	// could never be resumed, and would hold the id until the expiry ran out.
+	cfg.Ephemeral = true
 
 	client, err := broker.New(cfg)
 	if err != nil {

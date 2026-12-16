@@ -47,6 +47,13 @@ type Config struct {
 	// Defaults to the system hostname if empty.
 	ClientID string
 
+	// Ephemeral marks a client that publishes once and disconnects, so the
+	// broker should keep no session for it. A kept session holds its client id,
+	// subscriptions and queued messages for the broker's whole session expiry
+	// after the client has gone — which, for a uniquely named one-shot client,
+	// is a session nothing will ever resume.
+	Ephemeral bool
+
 	// Username/Password authenticate the MQTT CONNECT (token control plane).
 	// CredentialsProvider, when set, supplies fresh credentials on each
 	// (re)connect — this is how short-lived tokens refresh without a reconnect
@@ -91,7 +98,9 @@ func baseOptions(cfg Config, clientID string) (*mqtt.ClientOptions, error) {
 		SetKeepAlive(defaultKeepAlive).
 		SetAutoReconnect(true).
 		SetConnectRetryInterval(defaultReconnectWait).
-		SetCleanSession(false) // persist subscriptions across reconnects
+		// A long-lived client keeps its session so its subscriptions survive a
+		// reconnect; a one-shot publisher has nothing to resume.
+		SetCleanSession(cfg.Ephemeral)
 
 	// Control-plane authentication: present the scoped bearer token as the MQTT
 	// password. A CredentialsProvider yields fresh credentials per (re)connect.
