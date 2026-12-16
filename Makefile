@@ -1,4 +1,4 @@
-.PHONY: build test lint clean run-sim container
+.PHONY: build test lint clean run-sim container container-smoke
 
 # Version stamped into the binary (cvmfs-prepub --version); empty outside git,
 # where the binary falls back to the go tool's VCS stamp or "dev".
@@ -27,6 +27,13 @@ container:
 	  --build-arg PREPUB_UID="$(PREPUB_UID)" \
 	  --build-arg PREPUB_GID="$(PREPUB_GID)" \
 	  -t cvmfs-prepub:$(or $(VERSION),dev) .
+
+# Checks a built image rather than the source: the account it runs as, the
+# CernVM-FS tools it ships, its directory modes and the entrypoint's handling of
+# repository names. Needs `make container` first; no gateway required.
+container-smoke:
+	@echo "Smoke-testing the cvmfs-prepub image..."
+	bash test/container-smoke.sh cvmfs-prepub:$(or $(VERSION),dev)
 
 test:
 	@echo "Running tests..."
