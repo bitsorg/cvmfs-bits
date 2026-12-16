@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"cvmfs.io/prepub/internal/controlplane"
+	"github.com/bitsorg/bits-controlplane/controlplane"
 )
 
 // `prepub node-key <node>` prints the receiver's per-node enrollment key so it

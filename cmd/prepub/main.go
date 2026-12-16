@@ -38,14 +38,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bitsorg/bits-controlplane/controlplane"
+	"github.com/bitsorg/bits-controlplane/credential"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"cvmfs.io/prepub/internal/api"
 	"cvmfs.io/prepub/internal/broker"
 	"cvmfs.io/prepub/internal/cas"
-	"cvmfs.io/prepub/internal/controlplane"
 	"cvmfs.io/prepub/internal/distribute"
-	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/distribute/receiver"
 	"cvmfs.io/prepub/internal/distribute/serve"
 	"cvmfs.io/prepub/internal/httpsig"
@@ -136,6 +136,15 @@ func runNodeKey(args []string) {
 	}
 	fmt.Println(out)
 }
+
+// The embedded broker serves the Stratum 1 receivers and the publisher on
+// localhost, not the build fleet, so its connection ceiling is small. The
+// expiry matches bits-messenger, so a receiver that drops behaves the same way
+// on either broker.
+const (
+	embeddedSessionExpiry  = 900
+	embeddedMaxConnections = 64
+)
 
 func main() {
 	// ── Flags shared by both modes ────────────────────────────────────────────
@@ -913,7 +922,8 @@ func runPublisher(
 			}
 			obs.Logger.Info("embedded broker: token authentication enabled")
 		}
-		c, brokerSrv, berr := controlplane.StartBroker(embeddedBrokerWSAddr, brokerTLS, authHook, obs.Logger)
+		c, brokerSrv, berr := controlplane.StartBroker(embeddedBrokerWSAddr, brokerTLS, authHook,
+			embeddedSessionExpiry, embeddedMaxConnections, obs.Logger)
 		if berr != nil {
 			obs.Logger.Error("failed to start embedded broker", "error", berr)
 			os.Exit(1)

@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bitsorg/bits-controlplane/controlplane"
+	"github.com/bitsorg/bits-controlplane/credential"
 	mqttbroker "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/packets"
-
-	"cvmfs.io/prepub/internal/controlplane"
-	"cvmfs.io/prepub/internal/distribute/credential"
 )
 
 // The publisher may do anything; a receiver may read anything but publish only

@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/bitsorg/bits-controlplane/credential"
 	"github.com/gorilla/mux"
 
 	"cvmfs.io/prepub/internal/cas"
-	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/distribute/serve"
 )
 

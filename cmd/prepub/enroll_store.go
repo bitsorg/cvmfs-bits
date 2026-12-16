@@ -9,7 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
-	"cvmfs.io/prepub/internal/controlplane"
+	"github.com/bitsorg/bits-controlplane/controlplane"
 )
 
 // derivedEnrollStore implements credential.EnrollKeyStore by deriving each

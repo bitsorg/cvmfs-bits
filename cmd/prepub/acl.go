@@ -4,8 +4,9 @@
 package main
 
 import (
+	"github.com/bitsorg/bits-controlplane/controlplane"
+
 	"cvmfs.io/prepub/internal/broker"
-	"cvmfs.io/prepub/internal/controlplane"
 )
 
 // publisherPresenceACL is this publisher's rule: admin may do anything; others may

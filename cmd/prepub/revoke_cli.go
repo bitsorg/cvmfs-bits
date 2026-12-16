@@ -16,9 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitsorg/bits-controlplane/controlplane"
+	"github.com/bitsorg/bits-controlplane/credential"
+
 	"cvmfs.io/prepub/internal/api"
-	"cvmfs.io/prepub/internal/controlplane"
-	"cvmfs.io/prepub/internal/distribute/credential"
 	"cvmfs.io/prepub/internal/httpsig"
 )
 
